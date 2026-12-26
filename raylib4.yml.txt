@@ -1,0 +1,82 @@
+name: Build raylib PS4 test 4
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      ORBISDEV: ${{ github.workspace }}/orbisdev
+      PS4SDK: ${{ github.workspace }}/orbisdev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld llvm git make python3
+          sudo apt-get install -y python2.7 || true
+          ls -la
+          echo "--- build scripts in repo ---"
+          find . -maxdepth 3 -name "*.sh" | head -n 50
+          echo "--- src files ---"
+          ls src | head -n 80
+      - name: Clone sdk and liborbis
+        run: |
+          git clone --depth 1 -b firmware505 https://github.com/psxdev/ps4sdk.git ps4sdk-src || git clone --depth 1 https://github.com/psxdev/ps4sdk.git ps4sdk-src
+          git clone --depth 1 https://github.com/orbisdev/liborbis.git liborbis
+          mkdir -p "$ORBISDEV"
+          cp -a ps4sdk-src/. "$ORBISDEV/"
+      - name: Build ps4sdk
+        run: |
+          cd "$ORBISDEV"
+          make 2>&1 | tee $GITHUB_WORKSPACE/ps4sdk.log || true
+          ls lib
+      - name: Fix renamed kernel lib
+        run: |
+          if [ ! -f "$ORBISDEV/lib/libkernel_sys.a" ] && [ -f "$ORBISDEV/lib/libkernel_stub.a" ]; then cp "$ORBISDEV/lib/libkernel_stub.a" "$ORBISDEV/lib/libkernel_sys.a"; echo copied; fi
+          ls "$ORBISDEV/lib" | grep kernel
+      - name: Build liborbis
+        run: |
+          cd liborbis
+          ls -la
+          make clean all install 2>&1 | tee $GITHUB_WORKSPACE/liborbis.log || true
+          echo "--- orbisdev lib after ---"
+          ls "$ORBISDEV/lib"
+          echo "--- orbisdev include ---"
+          ls "$ORBISDEV/include" 2>/dev/null | head -n 50; ls "$ORBISDEV/usr/include" 2>/dev/null | head -n 50
+      - name: Build raylib library
+        run: |
+          echo "--- all sh ---"; find . -maxdepth 3 -name "*.sh"
+          for s in orbisbuild.sh orbisdevbuild.sh build_orbis.sh src/orbisbuild.sh src/orbisdevbuild.sh; do
+            if [ -f "$s" ]; then echo "RUN $s"; chmod +x "$s"; (cd $(dirname $s) && ./$(basename $s)) 2>&1 | tee raylib.log || true; fi
+          done
+          if [ ! -f raylib.log ]; then
+            echo "no script found, trying src Makefile"
+            ls src
+            grep -i orbis src/Makefile | head -n 50 || true
+            cd src && make 2>&1 | tee ../raylib.log || true; cd ..
+          fi
+          echo "--- raylib libs ---"
+          find . -name "libraylib*" -o -name "raylib*.a" | head -n 20
+          for f in $(find . -name "libraylib*.a" | head -n 5); do cp "$f" "$ORBISDEV/lib/" || true; done
+          ls "$ORBISDEV/lib" | grep -i ray || echo "no raylib lib yet"
+      - name: Build shapes example
+        run: |
+          cd samples/orbis/shapes/shapes_logo_raylib_anim
+          ls -la; cat Makefile
+          make 2>&1 | tee $GITHUB_WORKSPACE/example.log || true
+          ls -laR
+      - name: Upload result and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: raylib-ps4-result4
+          path: |
+            **/*.log
+            **/*.elf
+            **/*.self
+            **/*.pkg
+            **/*.a
+          if-no-files-found: ignore
