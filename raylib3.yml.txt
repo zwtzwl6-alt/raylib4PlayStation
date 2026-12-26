@@ -1,0 +1,80 @@
+name: Build raylib PS4 test 3
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      ORBISDEV: ${{ github.workspace }}/orbisdev
+      PS4SDK: ${{ github.workspace }}/orbisdev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld llvm git make python3
+          sudo apt-get install -y python2.7 || true
+      - name: Clone parts
+        run: |
+          git clone --depth 1 https://github.com/psxdev/ps4toolchain.git ps4toolchain || true
+          git clone --depth 1 -b firmware505 https://github.com/psxdev/ps4sdk.git ps4sdk-src || git clone --depth 1 https://github.com/psxdev/ps4sdk.git ps4sdk-src
+          git clone --depth 1 https://github.com/orbisdev/liborbis.git liborbis
+          mkdir -p "$ORBISDEV"
+          cp -a ps4sdk-src/. "$ORBISDEV/"
+          echo "--- toolchain files ---"
+          ls -la ps4toolchain || true
+          find ps4toolchain -maxdepth 3 | head -n 80 || true
+      - name: Build ps4toolchain
+        run: |
+          if [ -d ps4toolchain ]; then
+            cd ps4toolchain
+            cat README.md 2>/dev/null | head -n 80 || true
+            ls
+            make 2>&1 | tee $GITHUB_WORKSPACE/toolchain.log || true
+            make install 2>&1 | tee -a $GITHUB_WORKSPACE/toolchain.log || true
+            cd ..
+          fi
+          echo "--- find libkernel ---"
+          find . "$HOME" -name "libkernel*" 2>/dev/null | head -n 30
+      - name: Build ps4sdk
+        run: |
+          cd "$ORBISDEV"
+          make 2>&1 | tee $GITHUB_WORKSPACE/ps4sdk.log || true
+          ls lib | head -n 80
+          find $GITHUB_WORKSPACE -name "libkernel_sys.a" 2>/dev/null
+      - name: Copy libkernel if found elsewhere
+        run: |
+          f=$(find $GITHUB_WORKSPACE "$HOME" -name "libkernel_sys.a" 2>/dev/null | head -n 1)
+          echo "found: $f"
+          if [ -n "$f" ]; then cp "$f" "$ORBISDEV/lib/"; fi
+          ls "$ORBISDEV/lib" | grep kernel || echo "still no libkernel_sys"
+      - name: Build liborbis
+        run: |
+          cd liborbis
+          make clean all install 2>&1 | tee $GITHUB_WORKSPACE/liborbis.log || true
+          ls "$ORBISDEV/lib" | head -n 80
+      - name: Build raylib library
+        run: |
+          find . -maxdepth 3 -name "*orbis*" | head -n 50
+          if [ -f orbisdevbuild.sh ]; then chmod +x orbisdevbuild.sh; ./orbisdevbuild.sh 2>&1 | tee raylib.log || true; fi
+          if [ -f src/orbisdevbuild.sh ]; then cd src && chmod +x orbisdevbuild.sh && ./orbisdevbuild.sh 2>&1 | tee ../raylib.log || true; cd ..; fi
+          find . -name "libraylib*" | head -n 20
+      - name: Build shapes example
+        run: |
+          cd samples/orbis/shapes/shapes_logo_raylib_anim
+          make 2>&1 | tee $GITHUB_WORKSPACE/example.log || true
+          ls -laR
+      - name: Upload result and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: raylib-ps4-result3
+          path: |
+            **/*.log
+            **/*.elf
+            **/*.self
+            **/*.pkg
+          if-no-files-found: ignore
