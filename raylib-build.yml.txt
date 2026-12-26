@@ -1,0 +1,79 @@
+name: Build raylib PS4 test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      ORBISDEV: ${{ github.workspace }}/orbisdev
+      PS4SDK: ${{ github.workspace }}/ps4sdk
+    steps:
+      - name: Checkout raylib fork
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld llvm git make python3 python2.7 || sudo apt-get install -y build-essential clang lld llvm git make python3
+          clang --version
+          ls -la
+
+      - name: Clone orbisdev parts
+        run: |
+          git clone --depth 1 https://github.com/psxdev/ps4toolchain.git ps4toolchain || true
+          git clone --depth 1 -b firmware505 https://github.com/psxdev/ps4sdk.git ps4sdk || git clone --depth 1 https://github.com/psxdev/ps4sdk.git ps4sdk || true
+          git clone --depth 1 https://github.com/orbisdev/liborbis.git liborbis || true
+          ls -la
+          echo "--- ps4toolchain ---"; ls ps4toolchain || true
+          echo "--- ps4sdk ---"; ls ps4sdk || true
+          echo "--- liborbis ---"; ls liborbis || true
+
+      - name: Build ps4toolchain
+        run: |
+          mkdir -p "$ORBISDEV"
+          if [ -d ps4toolchain ]; then
+            cd ps4toolchain
+            ls -la
+            cat README.md 2>/dev/null | head -n 100 || true
+            make 2>&1 | tee ../toolchain.log || true
+            make install 2>&1 | tee -a ../toolchain.log || true
+          fi
+          find "$ORBISDEV" -maxdepth 3 | head -n 100 || true
+
+      - name: Build ps4sdk and liborbis
+        run: |
+          export PATH="$ORBISDEV/bin:$PATH"
+          if [ -d ps4sdk ]; then cd ps4sdk && ls -la && make 2>&1 | tee ../ps4sdk.log || true; cd ..; fi
+          if [ -d liborbis ]; then cd liborbis && ls -la && make clean all install 2>&1 | tee ../liborbis.log || true; cd ..; fi
+          find "$ORBISDEV" -maxdepth 4 | head -n 200 || true
+
+      - name: Build raylib library
+        run: |
+          export PATH="$ORBISDEV/bin:$PATH"
+          ls -la
+          if [ -f orbisdevbuild.sh ]; then chmod +x orbisdevbuild.sh; ./orbisdevbuild.sh 2>&1 | tee raylib.log || true; fi
+          if [ -f src/orbisdevbuild.sh ]; then cd src && chmod +x orbisdevbuild.sh && ./orbisdevbuild.sh 2>&1 | tee ../raylib.log || true; cd ..; fi
+          find . -name "libraylib*" -o -name "*.a" | head -n 50
+
+      - name: Build shapes example
+        run: |
+          export PATH="$ORBISDEV/bin:$PATH"
+          cd samples/orbis/shapes/shapes_logo_raylib_anim
+          ls -la
+          make 2>&1 | tee $GITHUB_WORKSPACE/example.log || true
+          ls -laR || true
+
+      - name: Upload result and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: raylib-ps4-result
+          path: |
+            **/*.log
+            **/*.elf
+            **/*.self
+            **/*.pkg
+          if-no-files-found: ignore
